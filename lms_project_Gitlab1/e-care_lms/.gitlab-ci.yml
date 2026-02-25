@@ -1,0 +1,73 @@
+stages:
+  - test
+  - report
+
+run_tests:
+  stage: test
+  tags:
+    - FSPL_Automation
+  script:
+    - git config --global core.longpaths true
+    # Use full paths to Node.js executables
+    - |
+      Write-Host "Checking for Node.js installation..."
+      $nodePaths = @(
+        "C:\Program Files\nodejs",
+        "C:\Program Files (x86)\nodejs",
+        "C:\nodejs"
+      )
+      
+      $nodePathFound = $false
+      foreach ($path in $nodePaths) {
+        if (Test-Path "$path\node.exe") {
+          Write-Host "Found Node.js at $path"
+          $env:PATH = "$path;$env:PATH"
+          $nodePathFound = $true
+          break
+        }
+      }
+      
+      if (-not $nodePathFound) {
+        Write-Host "ERROR: Node.js not found in common locations. Please specify the correct path."
+        exit 1
+      }
+    - Write-Host "Node.js version:" 
+    - node --version
+    - Write-Host "npm version:"
+    - npm --version
+    - npm cache clean --force
+    - npm ci
+    - npx cypress run --spec "cypress/e2e/tests.cy.js"
+  artifacts:
+    paths:
+      - cypress/videos/
+      - cypress/screenshots/
+      - cypress/reports/
+      - cypress/downloads/
+    expire_in: 1 day
+
+upload_report:
+  stage: report
+  tags:
+    - FSPL_Automation
+  script:
+    - $DATE_FOLDER = (Get-Date -Format "yyyy-MM-dd_HH-mm")
+    - $REPORT_DIR = "D:\FSPL_automation\automation_test_report\$DATE_FOLDER"
+    - Write-Host "Creating directory $REPORT_DIR"
+    - New-Item -ItemType Directory -Path $REPORT_DIR -Force
+
+    - Write-Host "Copying test results"
+    - Copy-Item -Path "cypress\results\*" -Destination $REPORT_DIR -Recurse -Force -ErrorAction SilentlyContinue
+
+    - |
+      Write-Host "Checking for screenshots"
+      if (Test-Path "cypress\ss") {
+          Write-Host "Screenshots found, copying them"
+          New-Item -ItemType Directory -Path "$REPORT_DIR\screenshots" -Force
+          Copy-Item -Path "cypress\ss\*" -Destination "$REPORT_DIR\screenshots\" -Recurse -Force -ErrorAction SilentlyContinue
+      } else {
+          Write-Host "No screenshots directory found"
+      }
+  dependencies:
+    - run_tests
+  when: always

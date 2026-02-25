@@ -1,0 +1,74 @@
+version: 0.2
+
+env:
+  variables:
+    S3_BUCKET: "fs-lab-ecarewebautomation-bucket"
+    TERM: "xterm"
+
+phases:
+  install:
+    runtime-versions:
+      nodejs: 20
+    commands:
+      - echo "Verifying Node & npm versions"
+      - node --version
+      - npm --version
+      - npm cache clean --force
+      - npm ci
+
+  build:
+    commands:
+      - echo "Checking Cypress test files existence"
+      - |
+        TEST_DIR="cypress/e2e/tests"
+        if [ ! -d "$TEST_DIR" ]; then
+          echo "❌ Test directory not found: $TEST_DIR"
+          exit 1
+        fi
+        TEST_COUNT=$(find "$TEST_DIR" -name "*.cy.js" | wc -l)
+        echo "✅ Found $TEST_COUNT test file(s) in $TEST_DIR"
+
+      - echo "Running all Cypress tests..."
+      # Run tests and capture exit code (don't fail immediately)
+      - |
+        set +e
+        npx cypress run --spec "cypress/e2e/tests/**/*.cy.js" --browser chrome --headless
+        CYPRESS_EXIT_CODE=$?
+        set -e
+        echo "Cypress exit code: $CYPRESS_EXIT_CODE"
+        if [ $CYPRESS_EXIT_CODE -eq 0 ]; then
+          touch /tmp/tests_passed
+        fi
+
+      - echo "Preparing report directories"
+      - DATE_FOLDER=$(TZ=Asia/Kolkata date +"%Y-%m-%d_%H-%M-%S")
+      - REPORT_DIR="automation_test_report/$DATE_FOLDER"
+      - mkdir -p $REPORT_DIR
+
+      - echo "Collecting Cypress output artifacts"
+      - |
+        for dir in cypress/videos cypress/screenshots cypress/reports; do
+          if [ -d "$dir" ]; then
+            echo "✅ Found $dir"
+            cp -r "$dir" "$REPORT_DIR/"
+          else
+            echo "⚠️ Directory not found: $dir"
+          fi
+        done
+
+  post_build:
+    commands:
+      - echo "Uploading report to S3 (regardless of test result)"
+      - |
+        aws s3 cp automation_test_report/ \
+          s3://$S3_BUCKET/e-Care_LMS/automation_test_report/ \
+          --recursive
+        echo "✅ Report upload completed"
+
+      - |
+        if [ -f /tmp/tests_passed ]; then
+          echo "✅ All tests passed!"
+        else
+          echo "❌ Some tests failed. Check the reports in S3."
+          exit 1
+        fi
